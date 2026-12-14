@@ -410,8 +410,10 @@
   /* ══════════════════════════════════════════════
      2. букет белых роз
      ══════════════════════════════════════════════ */
-  function drawBouquet() {
-    const W = 84, H = 104, buf = makeBuf(W, H);
+  function drawBouquet(p = 1, out) {
+    const W = 84, H = 104;
+    const buf = out || makeBuf(W, H);
+    if (out) out.d.fill(0);
     const R = rng(20260614);
 
     // стебли: из каждой головы к основанию
@@ -522,7 +524,7 @@
       }
     };
 
-    const rose = (cx, cy, r, seed) => {
+    const rose = (cx, cy, r, seed, open = 1) => {
       const a0 = (seed * 1.7) % 6.283;
       // тёмный ореол, чтобы цветы не слипались
       disc(buf, cx, cy, r * 1.14, () => C(0, 0, 0, .80));
@@ -535,20 +537,25 @@
         return C(255 * b, 248 * b, 240 * b);
       });
       // лепестки — спиральные дуги со смещёнными центрами
-      const dark = C(86, 76, 106, .46), soft = C(126, 116, 142, .28);
+      const dark = C(86, 76, 106, .46 * open), soft = C(126, 116, 142, .28 * open);
       arc(cx - r * 0.10, cy - r * 0.12, r * 0.86, a0 + 0.2, a0 + 3.5, 1.25, dark);
       arc(cx + r * 0.10, cy + r * 0.06, r * 0.64, a0 + 2.6, a0 + 5.7, 1.15, soft);
       arc(cx - r * 0.05, cy + r * 0.10, r * 0.42, a0 + 4.4, a0 + 7.5, 1.05, dark);
       // блики на лепестках
-      arc(cx - r * 0.02, cy - r * 0.04, r * 0.72, a0 - 2.7, a0 - 1.0, 1.35, C(255, 255, 255, .62));
-      arc(cx + r * 0.04, cy, r * 0.50, a0 + 0.9, a0 + 2.2, 1.15, C(255, 252, 246, .42));
+      arc(cx - r * 0.02, cy - r * 0.04, r * 0.72, a0 - 2.7, a0 - 1.0, 1.35, C(255, 255, 255, .62 * open));
+      arc(cx + r * 0.04, cy, r * 0.50, a0 + 0.9, a0 + 2.2, 1.15, C(255, 252, 246, .42 * open));
       // серединка
-      disc(buf, cx, cy, r * 0.21, () => C(255, 238, 214, .96));
-      arc(cx, cy, r * 0.17, a0 + 1.0, a0 + 4.6, 0.9, C(206, 152, 146, .72));
+      disc(buf, cx, cy, r * 0.21, () => C(255, 238, 214, .96 * open));
+      arc(cx, cy, r * 0.17, a0 + 1.0, a0 + 4.6, 0.9, C(206, 152, 146, .72 * open));
     };
 
     heads.sort((a, b) => a[3] - b[3]);
-    heads.forEach(([x, y, r], i) => rose(x, y, r, i));
+    heads.forEach(([x, y, r], i) => {
+      /* распускание: у каждой розы своя задержка, к концу — полный размер */
+      const k = clamp01((p - i * 0.030) / 0.66);
+      const e = 1 - Math.pow(1 - k, 2.4);
+      rose(x, y, r * (0.46 + 0.54 * e), i, e);
+    });
 
     // искры
     const spark = (x, y, s, a) => {
@@ -570,8 +577,10 @@
   /* ══════════════════════════════════════════════
      3. бутылка зеро-колы
      ══════════════════════════════════════════════ */
-  function drawBottle() {
-    const W = 84, H = 104, buf = makeBuf(W, H);
+  function drawBottle(p = 1, out) {
+    const W = 84, H = 104;
+    const buf = out || makeBuf(W, H);
+    if (out) out.d.fill(0);
     const cx = 42, top = 1, bottom = 102;
     const liq = 36;          // уровень колы
     const labT = 57, labB = 86;
@@ -612,7 +621,7 @@
       return [42, 48, 54];
     };
 
-    for (let yi = top; yi <= bottom; yi++) {
+    for (let yi = 15; yi <= bottom; yi++) {
       const y = yi + 0.5;
       const w = hw(y);
       const xL = cx - w, xR = cx + w;
@@ -675,8 +684,49 @@
 
     // тонкий блик по горлышку
     line(buf, cx - 3.6, 18, cx - 3.6, 29, 1.1, C(255, 245, 240, 0.34));
-    // блик на крышке
-    line(buf, cx - 5.5, 3.8, cx + 5.5, 3.8, 1.0, C(255, 214, 214, 0.6));
+
+    /* ── открывание: крышка слетает, из горлышка выходит газ ── */
+    const cp = clamp01((p - 0.06) / 0.60);          // прогресс снятия крышки
+    const openA = clamp01((cp - 0.12) / 0.22);      // горлышко уже открыто
+    if (openA > 0.01) {
+      ellipse(buf, cx, 14.9, 6.6, 1.6, 0, (x, y, u, v) => {
+        const k = 1 - Math.hypot(u, v);
+        if (k <= 0) return null;
+        return C(28, 20, 22, 0.88 * openA * Math.min(1, k * 2.2));
+      });
+      line(buf, cx - 6.4, 14.6, cx + 6.4, 14.6, 0.8, C(238, 234, 238, 0.55 * openA));
+    }
+
+    // струйка газа над горлышком: вспыхивает при открытии и стихает
+    const fz = clamp01((p - 0.14) / 0.16) * (1 - clamp01((p - 0.55) / 0.3));
+    if (fz > 0.01) {
+      const F = rng(9182);
+      for (let i = 0; i < 32; i++) {
+        const ph = F(), spd = 0.8 + F() * 1.2;
+        const u = (ph + p * spd) % 1;
+        const y = 15 - u * (7 + F() * 8);
+        const x = cx + (F() - 0.5) * (2 + u * 10);
+        const a = fz * 0.8 * Math.sin(Math.PI * u);
+        put(buf, Math.floor(x), Math.floor(y), C(255, 224, 216, a), 1);
+      }
+    }
+
+    // крышка — отдельный спрайт: поднимается, покачивается и тает
+    const capA = 1 - clamp01((cp - 0.40) / 0.60);
+    const capY = 1.0 - 18 * smooth(cp);
+    const capWob = 2.4 * Math.sin(cp * 5.2) * cp;
+    if (capA > 0.02 && capY > -14) {
+      const capH = 12.6;
+      fill(buf, cx - 11 + capWob, capY - 1, cx + 11 + capWob, capY + capH + 1, (x, y) => {
+        const ad = Math.abs(x - (cx + capWob));
+        if (ad > 8.2) return null;
+        const round = Math.max(0, (y - (capY + capH - 2.4)) / 2.4);
+        if (ad > 8.2 - round * 2.6) return null;
+        if (y < capY + 1.2) return C(255, 108, 110, capA);
+        const ridge = (Math.floor(x * 1.5) % 2) ? 0.82 : 1.08;
+        return C(226 * ridge, 34 * ridge, 42 * ridge, capA);
+      });
+    }
 
     return buf;
   }
@@ -684,9 +734,13 @@
   /* ══════════════════════════════════════════════
      4. летний вечер (закат над водой)
      ══════════════════════════════════════════════ */
-  function drawSummer() {
-    const W = 84, H = 104, buf = makeBuf(W, H);
-    const hor = 62, sunX = 44, sunY = 52;
+  function drawSummer(p = 1, out) {
+    const W = 84, H = 104;
+    const buf = out || makeBuf(W, H);
+    if (out) out.d.fill(0);
+    const hor = 62, sunX = 44;
+    const e = smooth(clamp01(p));
+    const sunY = lerp(33, 52, e);      // солнце опускается к горизонту
 
     // небо
     const stops = [
@@ -706,22 +760,25 @@
       return stops[stops.length - 1][1];
     };
     const B = c => [Math.min(255, c[0] * 1.25), Math.min(255, c[1] * 1.18), Math.min(255, c[2] * 1.1)];
+    const lift = 1 + 0.18 * (1 - e);            // пока солнце выше — небо светлее
     for (let yi = 0; yi < hor; yi++) {
-      const c = B(skyAt(yi + 0.5));
+      const c0 = B(skyAt(yi + 0.5));
+      const c = [Math.min(255, c0[0] * lift), Math.min(255, c0[1] * lift), Math.min(255, c0[2] * lift)];
       for (let x = 0; x < W; x++) put(buf, x, yi, C(c[0], c[1], c[2], 1), 1);
     }
 
-    // звёзды в верхнем небе
+    // звёзды проступают по мере заката
     const R = rng(31415);
     for (let i = 0; i < 34; i++) {
-      const x = R() * W, y = R() * 20, a = 0.25 + R() * 0.55;
+      const x = R() * W, y = R() * 20, a = (0.25 + R() * 0.55) * (0.15 + 0.85 * e);
       put(buf, Math.floor(x), Math.floor(y), C(255, 240, 255, a), 1);
     }
 
     // сияние и солнце
-    disc(buf, sunX, sunY, 27, (x, y, t) => C(255, 146, 82, 0.20 * Math.pow(1 - t, 2.2)));
+    disc(buf, sunX, sunY, 27, (x, y, t) => C(255, 152, 88, (0.15 + 0.05 * (1 - e)) * Math.pow(1 - t, 2.2)));
+    const sunWarm = mixc([255, 214, 132], [255, 172, 88], e);
     disc(buf, sunX, sunY, 8.6, (x, y, t) => {
-      const c = mixc([255, 253, 238], [255, 172, 88], Math.pow(t, 1.45));
+      const c = mixc([255, 253, 238], sunWarm, Math.pow(t, 1.45));
       return C(c[0], c[1], c[2], 1);
     });
 
@@ -737,7 +794,7 @@
     for (const [cx, cy, rx, ry, col, a] of clouds) {
       ellipse(buf, cx, cy, rx, ry, 0, (x, y, u, v) => {
         const fade = Math.max(0, 1 - v * v) * Math.max(0, 1 - Math.abs(u) * 0.35);
-        return C(col[0], col[1], col[2], a * fade);
+        return C(col[0], col[1], col[2], a * fade * (0.6 + 0.4 * e));
       });
     }
 
@@ -808,10 +865,11 @@
     return canvasFilterOk;
   }
 
-  function paint(canvas, buf, cell, dpr) {
+  function paint(canvas, buf, cell, dpr, bloom) {
     const W = buf.W * cell, H = buf.H * cell;
-    canvas.width = Math.max(1, Math.round(W * dpr));
-    canvas.height = Math.max(1, Math.round(H * dpr));
+    const cw = Math.max(1, Math.round(W * dpr)), ch = Math.max(1, Math.round(H * dpr));
+    /* во время анимации размеры не меняются — не пересоздаём буфер канвы каждый кадр */
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
 
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -838,7 +896,7 @@
     }
 
     // мягкое свечение поверх символов
-    if (!supportsCanvasFilter(g)) return;
+    if (bloom === false || !supportsCanvasFilter(g)) return;
     g.globalCompositeOperation = 'lighter';
     g.filter = 'blur(' + (cell * 1.4).toFixed(2) + 'px)';
     g.globalAlpha = 0.34;
@@ -854,13 +912,59 @@
   /* ══════════════════════════════════════════════
      6. запуск
      ══════════════════════════════════════════════ */
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   const arts = [
-    { el: document.getElementById('c-rose'), buf: drawBouquet() },
-    { el: document.getElementById('c-cola'), buf: drawBottle() },
-    { el: document.getElementById('c-summer'), buf: drawSummer() }
+    { el: document.getElementById('c-rose'), build: drawBouquet, dur: 2300 },
+    { el: document.getElementById('c-cola'), build: drawBottle, dur: 1900 },
+    { el: document.getElementById('c-summer'), build: drawSummer, dur: 2500 }
   ];
+  for (const a of arts) {
+    a.buf = a.build(1);
+    a.frame = a.el.closest('.frame');
+    a.p = reduceMotion ? 1 : 0;     // стартовый кадр «до»
+    a.busy = false;
+    a.cell = 4;
+    a.dpr = 1;
+  }
 
   let lastW = 0;
+
+  function paintState(a, p, bloom) {
+    a.build(p, a.buf);
+    paint(a.el, a.buf, a.cell, a.dpr, bloom);
+    a.p = p;
+  }
+
+  /* анимация одного кадра: p 0..1, к концу добавляем свечение */
+  function animateArt(a, dur) {
+    if (a.busy) return;
+    if (reduceMotion) { paintState(a, 1, true); return; }
+    if (!dur) dur = a.dur;
+    a.busy = true;
+    const t0 = performance.now();
+    let slow = 0;
+    const step = now => {
+      const p = clamp01((now - t0) / dur);
+      const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const t1 = performance.now();
+      paintState(a, e, p >= 1);
+      /* очень медленные устройства: не мучаем их, сразу финальный кадр */
+      if (performance.now() - t1 > 90 && ++slow >= 3 && p < 1) {
+        paintState(a, 1, true);
+        a.busy = false;
+        return;
+      }
+      if (p < 1) requestAnimationFrame(step);
+      else a.busy = false;
+    };
+    requestAnimationFrame(step);
+  }
+
+  function replayFor(frameEl) {
+    const a = arts.find(x => x.frame === frameEl);
+    if (a) animateArt(a, 1300);
+  }
 
   function render(force) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -869,10 +973,30 @@
     lastW = w0;
     for (const a of arts) {
       const colW = a.el.parentElement.clientWidth || w0 || 380;
-      const cell = Math.max(2.2, Math.min(6.2, colW / a.buf.W));
-      paint(a.el, a.buf, cell, dpr);
+      a.cell = Math.max(2.2, Math.min(6.2, colW / 84));
+      a.dpr = dpr;
+      paintState(a, a.p, !a.busy);
     }
     for (const f of fxList) f.fit();
+  }
+
+  /* проигрываем сцену, когда кадр появляется в поле зрения */
+  function initViewAnims() {
+    if (reduceMotion) return;
+    if (!('IntersectionObserver' in window)) {
+      arts.forEach((a, i) => setTimeout(() => animateArt(a), 300 + i * 300));
+      return;
+    }
+    const io = new IntersectionObserver(entries => {
+      const seen = [];
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        const a = arts.find(x => x.frame === en.target);
+        if (a) { seen.push(a); io.unobserve(en.target); }
+      }
+      seen.forEach((a, k) => setTimeout(() => animateArt(a), 240 + k * 260));
+    }, { threshold: 0.45 });
+    for (const a of arts) io.observe(a.frame);
   }
 
   function reveal() {
@@ -883,8 +1007,6 @@
   /* ══════════════════════════════════════════════
      7. живой фон
      ══════════════════════════════════════════════ */
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
   function startBg() {
     const cv = document.getElementById('bg');
     const g = cv.getContext('2d');
@@ -1084,6 +1206,7 @@
         for (let i = 0; i < n; i++) spawn(lx, ly, true);
         render(1);                       // кадр сразу, не ожидая анимации
         sparkBurst(host, lx, ly, conf, coarse ? 12 : 9);
+        replayFor(host);                 // и перезапускаем сцену кадра
         kick();
       };
 
@@ -1153,6 +1276,7 @@
 
   render(true);
   reveal();
+  initViewAnims();
 
   let rt;
   window.addEventListener('resize', () => {
