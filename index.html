@@ -364,6 +364,29 @@
     });
   }
 
+  // мягкое размытие буфера — чтобы поля символов ложились ровно, без «крошки»
+  function soften(buf, passes = 1) {
+    const W = buf.W, H = buf.H, d = buf.d, tmp = new Float32Array(d.length);
+    for (let p = 0; p < passes; p++) {
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const l = (y * W + (x > 0 ? x - 1 : 0)) * 4;
+          const r = (y * W + (x < W - 1 ? x + 1 : W - 1)) * 4;
+          for (let c = 0; c < 4; c++) tmp[i + c] = (d[l + c] + 2 * d[i + c] + d[r + c]) * 0.25;
+        }
+      }
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const up = ((y > 0 ? y - 1 : 0) * W + x) * 4;
+          const dn = ((y < H - 1 ? y + 1 : H - 1) * W + x) * 4;
+          for (let c = 0; c < 4; c++) d[i + c] = (tmp[up + c] + 2 * tmp[i + c] + tmp[dn + c]) * 0.25;
+        }
+      }
+    }
+  }
+
   // детерминированный ГПСЧ
   function rng(seed) {
     let s = seed >>> 0;
@@ -524,38 +547,138 @@
       }
     };
 
+    /* роза: спиральный шов лепестков — самый узнаваемый силуэт в мелком масштабе */
     const rose = (cx, cy, r, seed, open = 1) => {
-      const a0 = (seed * 1.7) % 6.283;
+      const e = clamp01(open);
+      const a0 = seed * 0.83 + (seed % 3) * 1.71;
+      const turns = lerp(0.55, 1.15, e);           // бутон → раскрытый цветок
+      const TAU = 6.2831853;
+
       // тёмный ореол, чтобы цветы не слипались
-      disc(buf, cx, cy, r * 1.14, () => C(0, 0, 0, .80));
-      // тело цветка: свет сверху-слева, к краю темнее
-      disc(buf, cx, cy, r, (x, y, t, dx, dy) => {
-        const lx = dx / r, ly = dy / r;
-        const lit = clamp01(0.55 - (lx * 0.5 + ly * 0.62) * 0.5);
-        const rad = 1 - Math.pow(t, 1.5) * 0.55;
-        const b = clamp01((0.58 + 0.48 * rad) * (0.74 + 0.40 * lit));
-        return C(255 * b, 248 * b, 240 * b);
+      disc(buf, cx, cy, r * 1.15, () => C(0, 0, 0, .78));
+
+      disc(buf, cx, cy, r * 1.03, (x, y, t, dx, dy) => {
+        const ang = Math.atan2(dy, dx);
+        // силуэт: пять лепестковых долей
+        const edge = 0.938 + 0.045 * Math.cos(ang * 5 + a0) + 0.018 * Math.cos(ang * 3 - a0 * 1.6);
+        if (t > edge) return null;
+        const u = t / edge;                        // 0 — центр, 1 — край
+        const nx = Math.cos(ang), ny = Math.sin(ang);
+
+        // свет сверху-слева, тень снизу-справа, край темнее
+        const lit = clamp01(0.70 - (nx * 0.44 + ny * 0.58) * 0.46);
+        const rim = 0.70 + 0.30 * (1 - Math.pow(u, 3));
+        let b = (0.40 + 0.68 * lit) * rim;
+
+        // спиральный шов: тёмная канавка, за ней светлая кромка лепестка
+        const fade = smooth(clamp01((u - 0.02) / 0.14));
+        if (fade > 0.001) {
+          const wob = 0.016 * Math.cos(ang * 5 + a0 * 2.0) * u;   // шов чуть «дышит»
+          const ph0 = ang / TAU + u * turns + wob + a0 / TAU;
+          const q = ph0 - Math.floor(ph0);         // 0 — шов, дальше тело лепестка
+          const w = (1.20 + 1.15 * u) / Math.max(0.9, u * r) / TAU;
+          let k;
+          if (q < w) {
+            k = 0.32 + 0.68 * smooth(q / w);       // канавка между лепестками
+          } else if (q < w * 1.5) {
+            k = 1.10;                              // кромка ловит свет
+          } else {
+            const v = (q - w * 1.5) / (1 - w * 1.5);
+            k = 0.96 - 0.24 * v;                   // к следующему шву лепесток темнеет
+          }
+          b *= lerp(1, k, fade);
+        }
+
+        // у самой серединки — мягкая тень: цветок сложен в бутон
+        b *= 0.80 + 0.20 * smooth(clamp01(u * 3.0));
+
+        b = clamp01(b * 1.06 + 0.02);
+        return C(255 * b, 247 * b + 5, 233 * b + 10);
       });
-      // лепестки — спиральные дуги со смещёнными центрами
-      const dark = C(86, 76, 106, .46 * open), soft = C(126, 116, 142, .28 * open);
-      arc(cx - r * 0.10, cy - r * 0.12, r * 0.86, a0 + 0.2, a0 + 3.5, 1.25, dark);
-      arc(cx + r * 0.10, cy + r * 0.06, r * 0.64, a0 + 2.6, a0 + 5.7, 1.15, soft);
-      arc(cx - r * 0.05, cy + r * 0.10, r * 0.42, a0 + 4.4, a0 + 7.5, 1.05, dark);
-      // блики на лепестках
-      arc(cx - r * 0.02, cy - r * 0.04, r * 0.72, a0 - 2.7, a0 - 1.0, 1.35, C(255, 255, 255, .62 * open));
-      arc(cx + r * 0.04, cy, r * 0.50, a0 + 0.9, a0 + 2.2, 1.15, C(255, 252, 246, .42 * open));
-      // серединка
-      disc(buf, cx, cy, r * 0.21, () => C(255, 238, 214, .96 * open));
-      arc(cx, cy, r * 0.17, a0 + 1.0, a0 + 4.6, 0.9, C(206, 152, 146, .72 * open));
+
+      // сердцевина: тёплая точка в глубине
+      disc(buf, cx, cy, r * 0.10, (x, y, t) => {
+        const b = clamp01(1.05 - t * 0.30);
+        return C(255 * b, 234 * b, 204 * b, 0.30 + 0.70 * e);
+      });
     };
 
     heads.sort((a, b) => a[3] - b[3]);
+
+    // листва, выглядывающая между розами
+    const foliage = [
+      [6.5, 27, 5.6, 2.2, -0.85], [5.5, 38.5, 5.0, 2.0, -1.35],
+      [77.5, 27, 5.4, 2.2, 0.85], [78.5, 38.5, 5.0, 2.0, 1.35],
+      [31, 8.5, 5.2, 1.9, -0.45], [53, 8.5, 5.2, 1.9, 0.45],
+      [69, 12.5, 4.6, 1.9, 0.95], [15, 12.5, 4.4, 1.8, -0.95]
+    ];
+    for (const [lx, ly, rx, ry, ang] of foliage) {
+      ellipse(buf, lx, ly, rx, ry, ang, (x, y, u, v) => {
+        const rib = Math.abs(v) < 0.16 ? 1.45 : 1;
+        const b = (0.5 + 0.5 * (1 - Math.hypot(u, v))) * rib;
+        return C(54 * b + 8, 134 * b, 76 * b, .95);
+      });
+    }
+
     heads.forEach(([x, y, r], i) => {
       /* распускание: у каждой розы своя задержка, к концу — полный размер */
       const k = clamp01((p - i * 0.030) / 0.66);
       const e = 1 - Math.pow(1 - k, 2.4);
-      rose(x, y, r * (0.46 + 0.54 * e), i, e);
+      const jitter = 1 + 0.04 * Math.sin(i * 2.7);
+      rose(x, y, r * jitter * (0.46 + 0.54 * e), i, e);
     });
+
+    // бутоны по краям — букет становится живым
+    const bud = (bx, by, s, ang) => {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      ellipse(buf, bx, by + s * 0.62, s * 0.92, s * 1.1, ang * 0.4, (x, y, u, v) => {
+        const b = (0.55 + 0.45 * (1 - Math.hypot(u, v)));
+        return C(34 * b + 10, 116 * b, 66 * b, .95);
+      });
+      // сомкнутые лепестки бутона
+      ellipse(buf, bx, by, s * 0.82, s * 1.15, ang, (x, y, u, v) => {
+        const d = Math.hypot(u, v);
+        if (d > 1) return null;
+        const gx = u * ca - v * sa, gy = u * sa + v * ca;
+        const lit = clamp01(0.66 - (gx * 0.42 + gy * 0.56) * 0.42);
+        const b = clamp01((0.40 + 0.62 * lit) * (0.78 + 0.22 * (1 - d)));
+        return C(255 * b, 246 * b + 5, 234 * b + 8);
+      });
+      // тень между лепестками
+      line(buf, bx - ca * s * 0.1 - sa * s * 0.2, by - sa * s * 0.1 + ca * s * 0.2,
+           bx - ca * s * 0.05 - sa * s * 0.95, by - sa * s * 0.05 + ca * s * 0.95,
+           0.85, C(96, 76, 100, .5));
+    };
+    bud(11.5, 47.5, 3.6, -0.35);
+    bud(72.5, 48.5, 3.4, 0.4);
+    bud(42, 7.4, 2.9, 0.06);
+    bud(23, 8.6, 2.5, -0.2);
+
+    // гипсофила: тонкие веточки с мелкими цветами
+    const spray = (sx, sy, ang, len, n, sd) => {
+      const S = rng(sd);
+      const ex = sx + Math.cos(ang) * len, ey = sy + Math.sin(ang) * len;
+      line(buf, sx, sy, ex, ey, 0.85, C(66, 128, 86, .85));
+      for (let i = 0; i < n; i++) {
+        const t = 0.30 + 0.70 * (n > 1 ? i / (n - 1) : 1);
+        const bx0 = sx + (ex - sx) * t, by0 = sy + (ey - sy) * t;
+        const tw = (S() - 0.5) * 1.5;
+        const px = bx0 + (S() - 0.5) * 7 + Math.cos(ang + 1.57) * 2;
+        const py = by0 + (S() - 0.5) * 7 + Math.sin(ang + 1.57) * 2;
+        line(buf, bx0, by0, px, py, 0.7, C(72, 138, 92, .8));
+        disc(buf, px, py, 1.15 + tw * 0.2, (x, y, d) => {
+          const b = (1 - d * 0.35);
+          return C(255 * b, 250 * b, 242 * b, .92);
+        });
+        put(buf, Math.floor(px), Math.floor(py), C(255, 238, 214, .7), 1);
+      }
+    };
+    spray(7, 51, -2.55, 15, 4, 771);
+    spray(77, 52, -0.62, 15, 4, 913);
+    spray(15, 9, -0.55, 11, 3, 551);
+    spray(69, 8.5, -2.6, 11, 3, 633);
+    spray(42, 5.6, -1.9, 9, 2, 407);
+
 
     // искры
     const spark = (x, y, s, a) => {
@@ -571,6 +694,7 @@
       const x = 4 + R() * 76, y = 6 + R() * 92, a = 0.10 + R() * 0.35;
       put(buf, Math.floor(x), Math.floor(y), C(255, 235, 250, a), 1);
     }
+    // сглаживаем поля символов — лепестки перестают «крошиться»
     return buf;
   }
 
@@ -899,10 +1023,10 @@
     if (bloom === false || !supportsCanvasFilter(g)) return;
     g.globalCompositeOperation = 'lighter';
     g.filter = 'blur(' + (cell * 1.4).toFixed(2) + 'px)';
-    g.globalAlpha = 0.34;
+    g.globalAlpha = 0.24;
     g.drawImage(canvas, 0, 0, W, H);
     g.filter = 'blur(' + (cell * 4.2).toFixed(2) + 'px)';
-    g.globalAlpha = 0.11;
+    g.globalAlpha = 0.08;
     g.drawImage(canvas, 0, 0, W, H);
     g.filter = 'none';
     g.globalAlpha = 1;
@@ -1277,6 +1401,15 @@
   render(true);
   reveal();
   initViewAnims();
+  window.__art = (i, p) => paintState(arts[i], p, true);   // DEBUG
+  window.__zoom = (i, cell, p) => {                        // DEBUG
+    const a = arts[i];
+    const cv = document.createElement('canvas');
+    cv.style.cssText = 'position:fixed;left:0;top:0;z-index:9999;background:#000';
+    document.body.appendChild(cv);
+    paint(cv, a.build(p === undefined ? 1 : p, a.buf), cell, 1, true);
+    return [cv.width, cv.height];
+  };
 
   let rt;
   window.addEventListener('resize', () => {
